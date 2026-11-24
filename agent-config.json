@@ -5,9 +5,7 @@
     "output_dir": "./output",
     "data_dir": "./data",
     "build_tmp_dir": "./build_cache",
-    "src_dir": "./src",
-    "webhook_url": "https://n8n.cicd.getdeepin.org/webhook/cc3680f7-b312-4e3b-98e8-41a9fd75563c",
-    "webhook_init_url": "https://n8n.cicd.getdeepin.org/webhook/953c519d-b695-40fc-90cc-cd06f5ada3aa"
+    "src_dir": "./src"
   },
   "version_extract_examples": [
     {
