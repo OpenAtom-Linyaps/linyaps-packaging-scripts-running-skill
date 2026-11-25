@@ -534,4 +534,4 @@ Some URLs (e.g., VS Code's `update.code.visualstudio.com/latest/...`) require re
 - **UTF-8 encoding**: CSV files must be UTF-8 encoded. Both simplified and traditional Chinese headers are supported.
 - **Concurrent execution**: Tasks run sequentially. Each binary task receives a random temporary directory below configured `build_tmp_dir`; parallel instances should use separate roots.
 - **Backward compatibility**: `csv_to_json.sh` transparently handles JSON files as a single unified entry point.
-- **Symbolic link setup**: When using this repo as an opencode skill, set up `.opencode/` symlinks as described in `REFACTOR-PLAN.md`.
+- **Symbolic link setup**: When using this repo as an opencode skill, create a symlink: `ln -s ../skills .opencode/skills` (or individually link `.opencode/skills/linyaps-packaging.constraints/` → `skills/linyaps-packaging.constraints/`).

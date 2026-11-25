@@ -6,7 +6,7 @@ description: >
   两个 agent（linyaps-packaging-runner / for-multica）在初始化阶段通过 skill() 一次载入，
   各子 SKILL 不再重复展开这些约束，仅引用本 SKILL。
 argument-hint: '{}'
-user-invocable: false
+hide: true
 ---
 
 # linyaps 打包统一约束（单一权威）
