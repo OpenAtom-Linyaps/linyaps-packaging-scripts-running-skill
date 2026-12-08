@@ -161,11 +161,10 @@ linyaps-packaging-runner
 ## Dispatch 相关区域
 
 - `skills/linyaps-multica-packer-dispatch/scripts/dispatch.sh:77-88`：强制解析 issue UUID。
-- `dispatch.sh:111-149`：按能力筛选 agent，按真实 CLI name 解析 UUID。
-- `dispatch.sh:152-180`：`busy`/`running` 状态仍继续 dispatch，由平台排队，不硬阻断。
-- `dispatch.sh:182-227`：发送 mention、执行 issue assign、写入 assignment log。
-- `dispatch.sh:229-256`：汇总成功、失败、待初始化数量并计算 issue 状态。
-- `dispatch.sh:258-294`：读取 fix log 并发布 issue comment。
+- `dispatch.sh:112-239`：按 `type` 字段筛选候选 agent，idle 优先 + 负载感知决胜，按真实 UUID 查状态。
+- `dispatch.sh:280-391`：assign 优先指派执行（assign 主触发 → `run_outcome.status=queued` → 跳过 mention；未触发 → 检查活跃 run → fallback mention），写入 assignment log。
+- `dispatch.sh:411-435`：汇总成功、失败、待初始化数量并计算 issue 状态。
+- `dispatch.sh:441-475`：读取 fix log 并发布 issue comment。
 
 这些 dispatch 操作会增加调用次数和状态上下文，但当前证据不足以把它们认定为 Top 10 token 的主要根因。主要根因仍是大型日志和无界目录/agent 输出。
 

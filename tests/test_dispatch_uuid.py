@@ -22,7 +22,7 @@ import tempfile
 import pytest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPT_DIR = os.path.join(REPO, 'skills', 'linyaps-multica-packer-dispatch', 'scripts')
+SCRIPT_DIR = os.path.join(REPO, 'for-multica', 'skills', 'linyaps-multica-packer-dispatch', 'scripts')
 DISPATCH = os.path.join(SCRIPT_DIR, 'dispatch.sh')
 CHECK_STATUS = os.path.join(SCRIPT_DIR, 'check-agent-status.sh')
 ROOT_CHECK_STATUS = os.path.join(REPO, 'scripts', 'check-agent-status.sh')
@@ -115,9 +115,27 @@ def _write_multica(tmp_path, logpath, agents, issue_id):
         '    if [ "$2" = "list" ]; then',
         f"      echo '{issue_json}'",
         '    fi',
-        '    if [ "$2" = "assign" ]; then exit 0; fi',
+        '    if [ "$2" = "assign" ]; then',
+        '      if [ -n "$MOCK_ASSIGN_RUN_OUTCOME" ]; then',
+        '        echo "$MOCK_ASSIGN_RUN_OUTCOME"',
+        '      else',
+        '        echo \'{"run_outcome":{"status":"queued","reason_code":"queued"}}\'',
+        '      fi',
+        '      exit 0',
+        '    fi',
+        '    if [ "$2" = "runs" ] && [ "$4" = "--active" ]; then',
+        '      if [ -n "$MOCK_ACTIVE_RUNS" ]; then',
+        '        echo "$MOCK_ACTIVE_RUNS"',
+        '      else',
+        '        echo "[]"',
+        '      fi',
+        '    fi',
         '    if [ "$2" = "comment" ] && [ "$3" = "add" ]; then',
-        f'      echo \'{{"id":"{COMMENT_UUID}"}}\'',
+        '      if [ -n "$MOCK_COMMENT_TRIGGER" ]; then',
+        '        echo "$MOCK_COMMENT_TRIGGER"',
+        '      else',
+        f'        echo \'{{"id":"{COMMENT_UUID}","trigger_outcomes":[{{"status":"queued","reason_code":"queued"}}]}}\'',
+        '      fi',
         '    fi',
         '    ;;',
         'esac',
@@ -129,7 +147,9 @@ def _write_multica(tmp_path, logpath, agents, issue_id):
 
 
 def run_dispatch(tmp_path, extra_args, agents=None, issue_id=ISSUE_UUID,
-                 with_multica=True, config_agents=None):
+                 with_multica=True, config_agents=None,
+                 mock_assign_run_outcome=None, mock_active_runs=None,
+                 mock_comment_trigger=None):
     cfg = _write_config(tmp_path, agents=config_agents)
     logpath = os.path.join(tmp_path, 'calls.log')
     if os.path.exists(logpath):
@@ -138,6 +158,12 @@ def run_dispatch(tmp_path, extra_args, agents=None, issue_id=ISSUE_UUID,
     env = dict(os.environ)
     if issue_id is not None:
         env['MULTICA_ISSUE_TASK_ID'] = issue_id
+    if mock_assign_run_outcome is not None:
+        env['MOCK_ASSIGN_RUN_OUTCOME'] = mock_assign_run_outcome
+    if mock_active_runs is not None:
+        env['MOCK_ACTIVE_RUNS'] = mock_active_runs
+    if mock_comment_trigger is not None:
+        env['MOCK_COMMENT_TRIGGER'] = mock_comment_trigger
     if with_multica:
         # Default agent list: init-tracker idle (covers binary script-side selection)
         default_agents = {'init-tracker': {'uuid': INIT_TRACKER_UUID, 'status': 'idle', 'tasks': []}}
@@ -171,20 +197,25 @@ def test_no_legacy_string_regex_in_scripts():
 
 # ---------- 1. issue / agent 精确 UUID（--agent-name 覆盖路径） ----------
 
-def test_dispatch_assign_uses_to_id_and_mention():
+def test_dispatch_assign_uses_to_id():
     with tempfile.TemporaryDirectory() as td:
         p, calls = run_dispatch(td, ['--agent-name=init-tracker'],
                                 agents={'init-tracker': {'uuid': INIT_TRACKER_UUID,
                                                           'status': 'idle', 'tasks': []}})
         assert p.returncode == 0, p.stderr
         assert f'assign {ISSUE_UUID} --to-id {INIT_TRACKER_UUID}' in calls
+        # assign 主触发成功（run_outcome.status=queued）→ 不触发 mention fallback
+        assert 'comment add' not in calls
 
 
-def test_dispatch_comment_uses_mention_uuid():
+def test_dispatch_comment_mention_fallback_on_agent_name_override():
+    """agent-name 覆盖路径：assign 未触发 run + 无活跃 run → mention fallback。"""
     with tempfile.TemporaryDirectory() as td:
         p, calls = run_dispatch(td, ['--agent-name=init-tracker'],
                                 agents={'init-tracker': {'uuid': INIT_TRACKER_UUID,
-                                                          'status': 'idle', 'tasks': []}})
+                                                          'status': 'idle', 'tasks': []}},
+                                mock_assign_run_outcome='{"run_outcome":null}',
+                                mock_active_runs='[]')
         assert p.returncode == 0, p.stderr
         assert f'mention://agent/{INIT_TRACKER_UUID}' in calls
 
@@ -256,7 +287,8 @@ def test_script_selection_idle_first():
         assert out['id_fallback'] is False
         assert out['target_agent_uuid'] == INIT_TRACKER_UUID
         assert f'assign {ISSUE_UUID} --to-id {INIT_TRACKER_UUID}' in calls
-        assert f'mention://agent/{INIT_TRACKER_UUID}' in calls
+        assert f'mention://agent/{INIT_TRACKER_UUID}' not in calls
+        assert out['dispatch_method'] == 'assign'
 
 
 def test_script_selection_load_aware():
@@ -282,6 +314,7 @@ def test_script_selection_load_aware():
         # init-b 负载更轻（running_count=0），应被选中
         assert out['target_agent_uuid'] == SRC_INIT_1_UUID
         assert f'assign {ISSUE_UUID} --to-id {SRC_INIT_1_UUID}' in calls
+        assert out['dispatch_method'] == 'assign'
 
 
 def test_no_candidate_reports():
@@ -339,6 +372,7 @@ def test_id_fallback_when_uuid_invalid():
         assert f'assign {ISSUE_UUID} --to-id init-tracker' in calls
         # id_fallback 路径跳过 mention（uuid 无效无法构造 URI）
         assert 'mention://agent/' not in calls
+        assert out['dispatch_method'] == 'assign'
 
 
 def test_check_agent_status_uuid_mode():
@@ -363,3 +397,48 @@ def test_check_agent_status_uuid_mode():
             assert out['agent']['name'] == 'init-tracker'
             assert out['agent']['status'] == 'idle'
             assert out['running_tasks'] == []
+
+
+# ---------- 3. assign 优先 / mention fallback（assign-first dispatch） ----------
+
+def test_assign_queued_skips_mention():
+    """assign 主触发成功（run_outcome.status=queued）→ 不触发 mention fallback。"""
+    with tempfile.TemporaryDirectory() as td:
+        p, calls = run_dispatch(td, [],
+                                agents={'init-tracker': {'uuid': INIT_TRACKER_UUID,
+                                                          'status': 'idle', 'tasks': []}})
+        assert p.returncode == 0, p.stderr
+        out = json.loads(p.stdout)
+        assert out['dispatch_method'] == 'assign'
+        assert 'comment add' not in calls
+
+
+def test_repeat_assign_with_active_run_skips_mention():
+    """assign 未触发新 run，但 agent 已有活跃 run → assign_already_running。"""
+    with tempfile.TemporaryDirectory() as td:
+        p, calls = run_dispatch(td, [],
+                                agents={'init-tracker': {'uuid': INIT_TRACKER_UUID,
+                                                          'status': 'busy', 'tasks': []}},
+                                mock_assign_run_outcome='{"run_outcome":null}',
+                                mock_active_runs=json.dumps([{
+                                    'agent_id': INIT_TRACKER_UUID,
+                                    'status': 'running'
+                                }]))
+        assert p.returncode == 0, p.stderr
+        out = json.loads(p.stdout)
+        assert out['dispatch_method'] == 'assign_already_running'
+        assert 'comment add' not in calls
+
+
+def test_assign_fails_mention_fallback():
+    """assign 未触发 run + 无活跃 run → mention fallback 成功。"""
+    with tempfile.TemporaryDirectory() as td:
+        p, calls = run_dispatch(td, [],
+                                agents={'init-tracker': {'uuid': INIT_TRACKER_UUID,
+                                                          'status': 'idle', 'tasks': []}},
+                                mock_assign_run_outcome='{"run_outcome":null}',
+                                mock_active_runs='[]')
+        assert p.returncode == 0, p.stderr
+        out = json.loads(p.stdout)
+        assert out['dispatch_method'] == 'mention_fallback'
+        assert f'mention://agent/{INIT_TRACKER_UUID}' in calls
