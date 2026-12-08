@@ -58,7 +58,8 @@ hide: true
 - 所有脚本调用使用相对于 workspace 根目录的路径，不使用 `cd` 切换后执行。
 配置中的路徑直接使用，不由流程推導或替換模板；binary 任務目錄由 runner 在配置根目錄下隨機建立。
 - 操作 `pack_repo_dir` 内项目前，必须先 `sync_projects_root` 安全同步（fetch + `stash -u` +
-  rebase + `stash pop`）；rebase/stash 冲突返回非 0 并**阻断流程**。
+  rebase + `stash pop`）；仓库 URL 仅从环境变量 `LINYAPS_PROJECTS_GIT_REPO` 读取（不回退 JSON config），
+  未设或 rebase/stash 冲突返回非 0 并**阻断流程**。
 - 多架构版本不一致时，优先使用 x86_64 架构版本。
 - 下载资源处理重定向 URL；资源已存在时跳过重复下载。
 

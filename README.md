@@ -50,6 +50,7 @@ variables** — never committed, never written to `rclone.conf` or `agent-config
 | `LINYAPS_S3_REGION` | — | Defaults to `us-east-1` |
 | `LINYAPS_S3_ACL` | — | Object ACL, defaults to `public-read` |
 | `LINYAPS_S3_REMOTE_NAME` | — | In-process rclone remote name, defaults to `s3pkg` |
+| `LINYAPS_PROJECTS_GIT_REPO` | ✅ | Packaging scripts git repo SSH URL for `<pack_repo_dir>` sync (blocks if unset) |
 
 `report_endpoints.sh` translates these into in-process `RCLONE_CONFIG_<REMOTE>_*`
 variables when sourced. It also sets `RCLONE_CONFIG=/dev/null` so a host `rclone.conf`
@@ -267,7 +268,7 @@ A JSON task file contains a `global` configuration block and a `tasks` array:
 | Field | Required | Default | Description |
 |-------|----------|---------|-------------|
 | `pack_repo_dir` | **Yes** | — | Root directory containing adapted packaging projects |
-| `projects_repo` | No | *(empty)* | Git repo URL of the packaging scripts to keep `<pack_repo_dir>` in sync before builds (empty = no sync) |
+| `projects_repo` | No | *(deprecated)* | Unused — repo URL now via `LINYAPS_PROJECTS_GIT_REPO` env var only |
 | `output_dir` | No | `./output` | Directory for build outputs |
 | `build_tmp_dir` | No | `./build_cache` | Writable temporary-directory root; each binary task gets a random `mktemp -d` child |
 | `src_dir` | No | `./src` | Directory for downloaded source packages |
@@ -451,7 +452,7 @@ Both binary and source builds apply automatic retry and build-progress detection
 - **Build-progress detection**: When the initial window expires, do **not** judge timeout solely by exit code 124. Every 10 minutes invoke `scripts/check-build-active.sh`; if a `ll-builder` / `fuse-overlayfs` / `erofsfuse` process is still detected, the build is still in progress — keep waiting (avoids misjudging long builds as timed out).
 - **Binary**: The entire `pak_linyaps.sh` invocation is wrapped with retry + initial wait window.
 - **Source**: Steps S-5 (`ll-builder build`) and S-6 (`ll-builder export`) each have an individual window; if S-6 fails, the retry restarts from S-5.
-- **pack_repo_dir sync**: Before any build, `run_tasks.sh` calls `sync_projects_root` to keep `<pack_repo_dir>` in sync with its upstream repo (`global.projects_repo`, external inject). It runs `git fetch` → detects behind count → `git stash push -u` → `git rebase --autostash` → `git stash pop`. On rebase/stash conflict it exits `1` and **blocks** the run; local changes are preserved in the stash/worktree and are never force-pushed. Empty `projects_repo` = no sync (no-op).
+- **pack_repo_dir sync**: Before any build, `run_tasks.sh` calls `sync_projects_root` to keep `<pack_repo_dir>` in sync with its upstream repo (`LINYAPS_PROJECTS_GIT_REPO` env var, external inject). It runs `git fetch` → detects behind count → `git stash push -u` → `git rebase --autostash` → `git stash pop`. On rebase/stash conflict it exits `1` and **blocks** the run; local changes are preserved in the stash/worktree and are never force-pushed. Missing `LINYAPS_PROJECTS_GIT_REPO` = block (exit 1).
 - **Cache-reuse boundary (Issue-60)**: Only the ll-builder dependency cache (base/runtime/build_depends) is reused. The `version`/`sources` of `linglong.yaml` and the `.layer` artifacts must be **from the current round**; an empty/failed `orig_version` extraction → **block**, never fall back to a historical version; only take the `.layer` produced by the current-round `export`, never substitute a stale `.layer` as this round's success.
 - Failed attempts wait 10 seconds before retrying.
 - Failed attempts wait 10 seconds before retrying.
