@@ -6,7 +6,7 @@ description: >
   两个 agent（linyaps-packaging-runner / for-multica）在初始化阶段通过 skill() 一次载入，
   各子 SKILL 不再重复展开这些约束，仅引用本 SKILL。
 argument-hint: '{}'
-user-invocable: false
+hide: true
 ---
 
 # linyaps 打包统一约束（单一权威）
@@ -86,7 +86,33 @@ user-invocable: false
 - agent 直接调用 `ll-builder`、改写项目 `linglong.yaml`、手工执行 `pak_linyaps.sh` 的分步命令，对 type=binary 均属违规；`status_upload.sh` 门禁将此类结果阻断为 `blocked:pak_linyaps_bypass`（跳过 S3 上传），webhook 以 `failed` 状态上报。
 - source 任务不受本节约束（其直接驱动 `ll-builder` 属 `linglong-source-updater` Phase C 设计），但成功上报须带 `TASK_TYPE=source` 调用 `status_upload.sh`。
 
+## 7. 状态上报与脚本选择约束
+
+### 7.1 init 来源定义
+
+`detect_init_source.sh` 输出 `IS_INIT_ASSIGNED=true` 或 `SRC_INIT_ASSIGNED=true` 时为 **init 来源**；输出 `false/false` 时为非 init 来源。
+
+### 7.2 上报脚本选择
+
+| IS_INIT_ASSIGNED | SRC_INIT_ASSIGNED | 使用脚本 | $6 upstreamPkgName |
+|:---:|:---:|---|---|
+| false | false | `status_upload.sh`（regular） | 不需要 |
+| true  | false | `status_upload_initOnly.sh` | 必填，取 task.pkgName |
+| false | true  | `status_upload_initOnly.sh` | 必填，取 task.pkgName |
+| true  | true  | `status_upload_initOnly.sh` | 必填，取 task.pkgName |
+
+**默认规则**：`false/false`（非 init 任务）**必须使用 `status_upload.sh`（regular）**，不得使用 `status_upload_initOnly.sh`。
+
+`status_upload_initOnly.sh` 的 `$6` 缺失时 fallback 到已解析的 `linyapsPkgName`（init 任务中上游包名 = linyaps 包名），不阻断上报。
+
+### 7.3 强制上报
+
+无论构建成功或失败，**必须**调用对应上报脚本：
+- 成功：`<脚本> <layer_file> <orig_version> non-verified`
+- 失败：`<脚本> null <orig_version> failed <pkgName> <arch>`
+
+binary 成功路径启用 exec-proof 门禁（§6）；source 须显式传 `TASK_TYPE=source`。跳过上报或仅在上传成功时回报均属违规。
+
 ## 补充说明
 
-- 子 SKILL 仅保留与本 SKILL 不冲突、且属于自身执行细节的说明；凡属上述 1-5 的约束，
-  一律引用本 SKILL，不做二次展开。
+- 子 SKILL 仅保留与本 SKILL 不冲突、且属于自身执行细节的说明；凡属上述 1-7 的约束，

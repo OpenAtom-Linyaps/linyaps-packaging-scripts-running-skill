@@ -15,6 +15,8 @@ tools:
 permission:
   skill:
     "*": "allow"
+autoloadSkills:
+  - linyaps-packaging.constraints
 ---
 
 # linyaps 打包任務執行器（Agent）

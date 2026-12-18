@@ -42,7 +42,7 @@
       "path": "skills/linyaps-packaging-report/",
       "scripts": {
         "shared": ["common.sh"],
-        "private": ["status_upload.sh", "status_upload_initOnly.sh", "verify_upload.sh"]
+        "private": ["status_upload.sh", "status_upload_initOnly.sh", "verify_upload.sh", "report_endpoints.sh"]
       }
     }
   ]

@@ -5,13 +5,7 @@
     "output_dir": "./output",
     "data_dir": "./data",
     "build_tmp_dir": "./build_cache",
-    "src_dir": "./src",
-    "storage": {
-      "s3_remote": "<S3_REMOTE>",
-      "public_url_base": "<PUBLIC_URL_BASE>"
-    },
-    "webhook_url": "<WEBHOOK_URL>",
-    "webhook_init_url": "<WEBHOOK_INIT_URL>"
+    "src_dir": "./src"
   },
   "version_extract_examples": [
     {
