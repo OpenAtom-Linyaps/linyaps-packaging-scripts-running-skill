@@ -25,6 +25,7 @@ user-invocable: false
 ## 类型约束
 
 - 所有打包操作必须通过 pak_linyaps.sh（由 run_tasks.sh 驱动）；入口与门禁规则见 linyaps-packaging.constraints §6。
+- 任务可选字段 `export_type`：`uab`（默认）或 `layer`；其他取值在构建前判任务失败。默认产物为 UAB `<id>_<version>_<arch>_main.uab`（`--export_type=uab` 传给支持该参数的 pak_linyaps.sh，旧版脚本不支持时省略并接受其 `.layer` 输出）；仅 `export_type=layer` 时期望 `<id>_<version>_<arch>_binary.layer`。产物仅取本轮新生成文件（mtime 晚于本轮开始）；exec-proof 使用 `artifacts` 字段记录产物。
 - 公共路径、同步、缓存、重试/超时和日志边界只引用 `skills/linyaps-packaging.constraints/SKILL.md`。
 
 构建期间每 10 分钟独立调用 `check-build-active.sh`；仍有构建进程时不得判定超时，不得仅凭退出码 124 判失败。

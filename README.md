@@ -50,6 +50,7 @@ variables** — never committed, never written to `rclone.conf` or `agent-config
 | `LINYAPS_S3_REGION` | — | Defaults to `us-east-1` |
 | `LINYAPS_S3_ACL` | — | Object ACL, defaults to `public-read` |
 | `LINYAPS_S3_REMOTE_NAME` | — | In-process rclone remote name, defaults to `s3pkg` |
+| `LINYAPS_PROJECTS_GIT_REPO` | ✅ | Packaging scripts git repo SSH URL for `<pack_repo_dir>` sync (blocks if unset) |
 
 `report_endpoints.sh` translates these into in-process `RCLONE_CONFIG_<REMOTE>_*`
 variables when sourced. It also sets `RCLONE_CONFIG=/dev/null` so a host `rclone.conf`
@@ -267,7 +268,7 @@ A JSON task file contains a `global` configuration block and a `tasks` array:
 | Field | Required | Default | Description |
 |-------|----------|---------|-------------|
 | `pack_repo_dir` | **Yes** | — | Root directory containing adapted packaging projects |
-| `projects_repo` | No | *(empty)* | Git repo URL of the packaging scripts to keep `<pack_repo_dir>` in sync before builds (empty = no sync) |
+| `projects_repo` | No | *(deprecated)* | Unused — repo URL now via `LINYAPS_PROJECTS_GIT_REPO` env var only |
 | `output_dir` | No | `./output` | Directory for build outputs |
 | `build_tmp_dir` | No | `./build_cache` | Writable temporary-directory root; each binary task gets a random `mktemp -d` child |
 | `src_dir` | No | `./src` | Directory for downloaded source packages |
@@ -278,6 +279,7 @@ A JSON task file contains a `global` configuration block and a `tasks` array:
 |-------|----------|-------------|
 | `pkgName` | **Yes** | Package name, used to locate project directory (e.g., `com.opera.browser`) |
 | `type` | No | Task type: `binary` (default) or `source` |
+| `export_type` | No | Export mode: `uab` (default) or `layer`; any other value fails the task before build |
 | `src_url` | **Yes** | Upstream source download URL |
 | `arch` | **Yes** | Target architecture: `x86_64` or `arm64` |
 | `orig_version` | No | Upstream version string; auto-extracted from `src_url` if empty |
@@ -351,12 +353,12 @@ Since CSV files have no `global` section, configuration is provided via:
 - **Entry point**: `pak_linyaps.sh`
 - **Scope**: Pre-adapted packaging projects (project directory contains `pak_linyaps.sh` + `templates/linglong.yaml`)
 - **Sub-skill**: `linglong-binary-runner`
-- **Execution**: Download source → validate arch → locate project → run `pak_linyaps.sh` (with retry + timeout)
+- **Execution**: Download source → validate arch → locate project → run `pak_linyaps.sh` (passing `--export_type=<uab|layer>` when supported; legacy scripts omit it) → default UAB `<pkgName>_<version>_<arch>_main.uab`, `export_type=layer` → `_binary.layer`
 - **Constraint**: Must NOT modify `linglong.yaml` or call `ll-builder` directly. Binary success reporting is gated on the exec-proof written by `run_tasks.sh` — bypassed builds are blocked as `blocked:pak_linyaps_bypass` (constraints §6)
 
 ### Source
 
-- **Entry point**: `ll-builder build` + `ll-builder export`
+- **Entry point**: `ll-builder build` + `ll-builder export` (default UAB `<id>_<version>_<arch>_main.uab`; `export_type=layer` → `ll-builder export --no-develop --layer -z zstd`, exact `_binary.layer`)
 - **Scope**: Source projects with a `linglong.yaml` (but no `pak_linyaps.sh`)
 - **Sub-skill**: `linglong-source-updater`
 - **Execution**: 6-step pipeline — validate → download+checksum → update YAML → validate output → build → export (with retry + timeout on build/export)
@@ -429,7 +431,7 @@ Since CSV files have no `global` section, configuration is provided via:
 │     │ S-3: Insert sources + fix build rules in YAML     │     │
 │     │ S-4: Validate output linglong.yaml (has sources)  │     │
 │     │ S-5: ll-builder build                             │     │
-│     │ S-6: ll-builder export → move .layer to output    │     │
+│     │ S-6: ll-builder export → move .uab/.layer to output│     │
 │     └──────────────────────────────────────────────────┘     │
 ├──────────────────────────────────────────────────────────────┤
 │  6. Output Summary                                           │
@@ -451,8 +453,8 @@ Both binary and source builds apply automatic retry and build-progress detection
 - **Build-progress detection**: When the initial window expires, do **not** judge timeout solely by exit code 124. Every 10 minutes invoke `scripts/check-build-active.sh`; if a `ll-builder` / `fuse-overlayfs` / `erofsfuse` process is still detected, the build is still in progress — keep waiting (avoids misjudging long builds as timed out).
 - **Binary**: The entire `pak_linyaps.sh` invocation is wrapped with retry + initial wait window.
 - **Source**: Steps S-5 (`ll-builder build`) and S-6 (`ll-builder export`) each have an individual window; if S-6 fails, the retry restarts from S-5.
-- **pack_repo_dir sync**: Before any build, `run_tasks.sh` calls `sync_projects_root` to keep `<pack_repo_dir>` in sync with its upstream repo (`global.projects_repo`, external inject). It runs `git fetch` → detects behind count → `git stash push -u` → `git rebase --autostash` → `git stash pop`. On rebase/stash conflict it exits `1` and **blocks** the run; local changes are preserved in the stash/worktree and are never force-pushed. Empty `projects_repo` = no sync (no-op).
-- **Cache-reuse boundary (Issue-60)**: Only the ll-builder dependency cache (base/runtime/build_depends) is reused. The `version`/`sources` of `linglong.yaml` and the `.layer` artifacts must be **from the current round**; an empty/failed `orig_version` extraction → **block**, never fall back to a historical version; only take the `.layer` produced by the current-round `export`, never substitute a stale `.layer` as this round's success.
+- **pack_repo_dir sync**: Before any build, `run_tasks.sh` calls `sync_projects_root` to keep `<pack_repo_dir>` in sync with its upstream repo (`LINYAPS_PROJECTS_GIT_REPO` env var, external inject). It runs `git fetch` → detects behind count → `git stash push -u` → `git rebase --autostash` → `git stash pop`. On rebase/stash conflict it exits `1` and **blocks** the run; local changes are preserved in the stash/worktree and are never force-pushed. Missing `LINYAPS_PROJECTS_GIT_REPO` = block (exit 1).
+- **Cache-reuse boundary (Issue-60)**: Only the ll-builder dependency cache (base/runtime/build_depends) is reused. The `version`/`sources` of `linglong.yaml` and the artifacts (default UAB `<id>_<version>_<arch>_main.uab`; `_binary.layer` when `export_type=layer`) must be **from the current round**; an empty/failed `orig_version` extraction → **block**, never fall back to a historical version; only take the artifact produced by the current-round `export`, never substitute a stale `.uab`/`.layer` as this round's success.
 - Failed attempts wait 10 seconds before retrying.
 - Failed attempts wait 10 seconds before retrying.
 

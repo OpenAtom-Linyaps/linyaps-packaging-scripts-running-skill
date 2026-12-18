@@ -72,7 +72,7 @@ check_python3() {
 
 parse_json() {
     python3 -c "
-import json, sys
+import json, os, sys
 task_path, config_path = sys.argv[1:3]
 with open(config_path) as f:
     config = json.load(f)
@@ -82,7 +82,7 @@ with open(task_path) as f:
 g = dict(config.get('global', {}))
 g.update(data.get('global', {}))
 print('PACK_REPO_DIR=' + json.dumps(g.get('pack_repo_dir', '')))
-print('PROJECTS_REPO=' + json.dumps(g.get('projects_repo', '')))
+print('PROJECTS_REPO=' + json.dumps(os.environ.get('LINYAPS_PROJECTS_GIT_REPO', '')))
 print('OUTPUT_DIR=' + json.dumps(g.get('output_dir', './output')))
 print('BUILD_TMP_DIR=' + json.dumps(g.get('build_tmp_dir', '')))
 print('SRC_DIR=' + json.dumps(g.get('src_dir', './src')))
@@ -99,6 +99,7 @@ for i, t in enumerate(tasks):
     print(f'TASK_{i}_KIND=' + json.dumps(t.get('kind', '')))
     print(f'TASK_{i}_NAME=' + json.dumps(t.get('name', '')))
     print(f'TASK_{i}_COMMIT=' + json.dumps(t.get('commit', '')))
+    print(f'TASK_{i}_EXPORT_TYPE=' + json.dumps(t.get('export_type', '')))
 " "$1" "$2"
 }
 
@@ -305,15 +306,15 @@ supports_build_tmp_dir() {
 #   $1  repo_url       — Git 仓库 URL（projects_repo）
 #   $2  root           — 目标目录（pack_repo_dir）
 # 返回:
-#   0  成功 / 无需同步 / 未配置 repo
-#   1  clone 或 rebase / stash 冲突，需阻断流程（本地改动保留在 stash / 工作区，不丢失）
+#   0  成功
+#   1  clone/rebase/stash 冲突或 LINYAPS_PROJECTS_GIT_REPO 未设置
 sync_projects_root() {
     local repo_url="$1"
     local root="$2"
 
     if [[ -z "$repo_url" ]]; then
-        log_warn "未配置 projects_repo，跳过同步"
-        return 0
+        log_err "LINYAPS_PROJECTS_GIT_REPO 未设置，无法同步项目仓库，阻断流程"
+        return 1
     fi
 
     if [[ ! -e "$root/.git" ]]; then

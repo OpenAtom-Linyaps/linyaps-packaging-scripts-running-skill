@@ -62,6 +62,25 @@ SUCCESS_COUNT=0
 FAIL_COUNT=0
 declare -a RESULTS=()
 
+# resolve_artifact_name — 從 linglong.yaml 解析精確導出產物名（rules 倉庫算法）
+# 参数: $1 project_dir, $2 export_type (uab|layer)
+# 输出: <id>_<version>_<arch>_main.uab 或 <id>_<version>_<arch>_binary.layer；缺 id/version 返回 2
+resolve_artifact_name() {
+    python3 - "$1" "$2" <<'PY'
+import sys, yaml
+with open(sys.argv[1], encoding="utf-8") as f:
+    d = yaml.safe_load(f) or {}
+pkg = d.get("package") or {}
+ll_id = pkg.get("id") or ""
+ll_version = d.get("version") or pkg.get("version") or ""
+arch = pkg.get("architecture") or "x86_64"
+if not ll_id or not ll_version:
+    sys.exit(2)
+suffix = "main.uab" if sys.argv[2] == "uab" else "binary.layer"
+print(f"{ll_id}_{ll_version}_{arch}_{suffix}")
+PY
+}
+
 run_source_task() {
     local idx="$1"
     local pkg_name_var="TASK_${idx}_PKGNAME"
@@ -71,6 +90,7 @@ run_source_task() {
     local kind_var="TASK_${idx}_KIND"
     local name_var="TASK_${idx}_NAME"
     local commit_var="TASK_${idx}_COMMIT"
+    local export_type_var="TASK_${idx}_EXPORT_TYPE"
 
     local pkg_name="${!pkg_name_var}"
     local src_url="${!src_url_var}"
@@ -79,6 +99,7 @@ run_source_task() {
     local kind="${!kind_var}"
     local sname="${!name_var}"
     local commit="${!commit_var}"
+    local export_type="${!export_type_var}"
 
     pkg_name=$(json_strip "$pkg_name")
     src_url=$(json_strip "$src_url")
@@ -87,6 +108,8 @@ run_source_task() {
     kind=$(json_strip "$kind")
     sname=$(json_strip "$sname")
     commit=$(json_strip "$commit")
+    export_type=$(json_strip "$export_type")
+    [[ -z "$export_type" ]] && export_type="uab"
 
     [[ -z "$kind" ]] && kind="auto"
 
@@ -94,6 +117,15 @@ run_source_task() {
     log_info "Source 任務 [$((idx+1))/$TASK_COUNT]: $pkg_name (kind=$kind)"
     log_info "=========================================="
 
+    case "$export_type" in
+        uab|layer) ;;
+        *)
+            log_err "不支援的 export_type: $export_type（僅允許 uab 或 layer）"
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+            RESULTS+=("$pkg_name: 失敗 (不支援的 export_type: $export_type)")
+            return
+            ;;
+    esac
     if [[ -z "$orig_version" ]]; then
         orig_version=$(extract_version_from_url "$src_url" "$pkg_name" "$CONFIG_FILE")
         if [[ -n "$orig_version" ]]; then
@@ -208,6 +240,15 @@ run_source_task() {
         return
     fi
 
+    local artifact_name
+    if ! artifact_name=$(resolve_artifact_name "$project_dir/linglong.yaml" "$export_type"); then
+        log_err "無法從 linglong.yaml 解析 package.id / version（構建階段失敗）"
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+        RESULTS+=("$pkg_name: 失敗（構建階段）")
+        return
+    fi
+    log_info "期望導出產物: $artifact_name"
+
     local build_phase_ok=false
     local build_attempt=1
     local state_file="${TMPDIR:-/tmp}/ll-build-${pkg_name}.state"
@@ -246,7 +287,11 @@ run_source_task() {
             break
         fi
 
-        if run_monitored_build "$state_file" "$log_file" "$BUILD_TIMEOUT_SEC" export "$build_attempt" ll-builder export --layer --no-develop -z zstd; then
+        local -a export_args=(ll-builder export)
+        if [[ "$export_type" == "layer" ]]; then
+            export_args=(ll-builder export --no-develop --layer -z zstd)
+        fi
+        if run_monitored_build "$state_file" "$log_file" "$BUILD_TIMEOUT_SEC" export "$build_attempt" "${export_args[@]}"; then
             log_ok "ll-builder export 成功"
             build_phase_ok=true
             break
@@ -281,16 +326,18 @@ run_source_task() {
         return
     fi
 
-    local layer_file
-    # Issue-60: 僅收集 mtime 晚於本輪構建開始的 .layer，避免把上一輪遺留 .layer 冒當本轮成功產物。
-    layer_file=$(find "$project_dir" -maxdepth 1 -name "*.layer" -type f -newermt "@$start_time" 2>/dev/null | head -1)
-    if [[ -n "$layer_file" ]]; then
-        mkdir -p "$OUTPUT_DIR"
-        mv "$layer_file" "$OUTPUT_DIR/"
-        log_ok "產物移動到: $OUTPUT_DIR/$(basename "$layer_file")"
-    else
-        log_warn "未找到本轮 .layer 產物文件（歷史遺留 .layer 不作為本輪成功）"
+    local artifact_file
+    # Issue-60: 僅取 mtime 晚於本輪構建開始的精確命名產物，不回退其他格式或歷史遺留文件。
+    artifact_file=$(find "$project_dir" -maxdepth 1 -type f -name "$artifact_name" -newermt "@$start_time" 2>/dev/null | head -1)
+    if [[ -z "$artifact_file" ]]; then
+        log_err "未找到本輪導出產物: $project_dir/$artifact_name（不回退其他格式或舊文件）"
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+        RESULTS+=("$pkg_name: 失敗（缺少導出產物）")
+        return
     fi
+    mkdir -p "$OUTPUT_DIR"
+    mv "$artifact_file" "$OUTPUT_DIR/"
+    log_ok "產物移動到: $OUTPUT_DIR/$(basename "$artifact_file")"
 
     local end_time
     end_time=$(date +%s)
