@@ -278,6 +278,7 @@ JSON 任務文件包含 `global` 配置區塊和 `tasks` 數組：
 |------|------|------|
 | `pkgName` | **是** | 包名，用於定位項目目錄（如 `com.opera.browser`） |
 | `type` | 否 | 任務類型：`binary`（預設）或 `source` |
+| `export_type` | 否 | 導出模式：`uab`（預設）或 `layer`；其他取值在構建前判任務失敗 |
 | `src_url` | **是** | 上游資源下載地址 |
 | `arch` | **是** | 目標架構：`x86_64` 或 `arm64` |
 | `orig_version` | 否 | 上游版本號；為空時從 `src_url` 自動提取 |
@@ -351,12 +352,12 @@ CSV 文件必須使用 UTF-8 編碼，並包含以下表頭行：
 - **入口**：`pak_linyaps.sh`
 - **範圍**：已適配打包腳本的項目（目錄下包含 `pak_linyaps.sh` + `templates/linglong.yaml`）
 - **子 SKILL**：`linglong-binary-runner`
-- **流程**：下載 → 架構驗證 → 定位項目 → 執行 `pak_linyaps.sh`（含重試與超時）
+- **流程**：下載 → 架構驗證 → 定位項目 → 執行 `pak_linyaps.sh`（支援時傳 `--export_type=<uab|layer>`，舊版腳本省略）→ 預設產出 UAB `<pkgName>_<version>_<arch>_main.uab`，`export_type=layer` 產出 `_binary.layer`
 - **約束**：嚴禁改寫 `linglong.yaml` 或直接調用 `ll-builder`。binary 成功上報受 `run_tasks.sh` 生成的 exec-proof 門禁校驗，繞過者以 `blocked:pak_linyaps_bypass` 阻斷（constraints §6）
 
 ### Source（源碼）
 
-- **入口**：`ll-builder build` + `ll-builder export`
+- **入口**：`ll-builder build` + `ll-builder export`（預設 UAB `<id>_<version>_<arch>_main.uab`；`export_type=layer` 時 `ll-builder export --no-develop --layer -z zstd`，精確產物 `_binary.layer`）
 - **範圍**：含 `linglong.yaml` 但無 `pak_linyaps.sh` 的源碼項目
 - **子 SKILL**：`linglong-source-updater`
 - **流程**：6 步驟管線 — 驗證 → 下載校驗 → 更新 YAML → 驗證輸出 → 構建 → 導出（構建/導出含重試 + 超時）
@@ -429,7 +430,7 @@ CSV 文件必須使用 UTF-8 編碼，並包含以下表頭行：
 │     │ S-3: 插入 sources + 修正 build 規則              │     │
 │     │ S-4: 驗證輸出 linglong.yaml（有 sources）         │     │
 │     │ S-5: ll-builder build                            │     │
-│     │ S-6: ll-builder export → 移動 .layer 到 output   │     │
+│     │ S-6: ll-builder export → 移動 .uab/.layer 到 output│     │
 │     └──────────────────────────────────────────────────┘     │
 ├──────────────────────────────────────────────────────────────┤
 │  6. 輸出結果統計                                            │
@@ -452,7 +453,7 @@ Binary 和 Source 構建使用自動重試與構建進度檢測，可通過環�
 - **Binary**：整個 `pak_linyaps.sh` 調用包裹重試 + 首輪等待窗口。
 - **Source**：S-5（`ll-builder build`）和 S-6（`ll-builder export`）各自有獨立窗口；S-6 失敗時重試從 S-5 重新開始。
 - **pack_repo_dir 同步**：每次構建前 `run_tasks.sh` 調用 `sync_projects_root` 使 `<pack_repo_dir>` 與上游倉庫（`LINYAPS_PROJECTS_GIT_REPO` 環境變量，外部注入）保持最新：`git fetch` → 落後檢測 → `git stash push -u` → `git rebase --autostash` → `git stash pop`。rebase / stash 衝突時退出碼 `1` 並**阻斷**本次任務；本地改動保留在 stash / 工作區，絕不強行推送。缺失 `LINYAPS_PROJECTS_GIT_REPO` 則阻斷（exit 1）。
-- **缓存复用边界（Issue-60）**：僅復用 ll-builder 依賴緩存（base/runtime/build_depends）。`linglong.yaml` 的 `version`/`sources` 與 `.layer` 產物均須為**本輪**；`orig_version` 空/提取失敗 → **阻塞**，不得沿襲歷史版本；產物 `.layer` 僅取本輪 `export` 生成者，禁止用歷史 `.layer` 頂替本輪成功。
+- **缓存复用边界（Issue-60）**：僅復用 ll-builder 依賴緩存（base/runtime/build_depends）。`linglong.yaml` 的 `version`/`sources` 與產物（預設 UAB `<id>_<version>_<arch>_main.uab`；`export_type=layer` 時 `_binary.layer`）均須為**本輪**；`orig_version` 空/提取失敗 → **阻塞**，不得沿襲歷史版本；產物僅取本輪 `export` 生成者，禁止用歷史 `.uab`/`.layer` 頂替本輪成功。
 - 失敗嘗試等待 10 秒後重試。
 
 ---

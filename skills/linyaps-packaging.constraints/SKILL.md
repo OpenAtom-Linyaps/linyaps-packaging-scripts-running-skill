@@ -50,8 +50,9 @@ hide: true
 - 同一 pkgName 构建由 `<pack_repo_dir>/.linyaps-locks/.linyaps-build-<pkgName>.lock/` 工作锁互斥；
   构建前 `acquire_build_lock`，完成/失败后显式 `release_build_lock`。
 - **Issue-60 产物校勘**：`package.version` 必用本轮 `orig_version` 强覆盖（`orig_version` 空/提取
-  失败 → 阻塞，不得沿袭历史）；`sources[].digest` 必为本轮计算值；`.layer` 仅取本轮 `export`
-  生成的（`mtime` 晚于本轮构建开始）。
+  失败 → 阻塞，不得沿袭历史）；`sources[].digest` 必为本轮计算值；产物（默认 UAB
+  `<id>_<version>_<arch>_main.uab`；`export_type=layer` 时
+  `<id>_<version>_<arch>_binary.layer`）仅取本轮 `export` 生成的（`mtime` 晚于本轮构建开始）。
 
 ## 4. 路径解析与脚本调用约束
 
@@ -83,7 +84,8 @@ hide: true
 
 ## 6. binary 打包入口约束
 
-- type=binary 任务的唯一执行入口是 `skills/linglong-binary-runner/scripts/run_tasks.sh`；成功意味着 `pak_linyaps.sh` 真实执行且产出了 `$OUTPUT_DIR/<pkgName>.exec-proof.json`。
+- type=binary 任务的唯一执行入口是 `skills/linglong-binary-runner/scripts/run_tasks.sh`；成功意味着 `pak_linyaps.sh` 真实执行且产出了 `$OUTPUT_DIR/<pkgName>.exec-proof.json`（`artifacts` 字段记录本轮产物及 sha256）。
+- 任务 `export_type` 可选 `uab`/`layer`，默认 `uab`；非法值在构建前判任务失败，不静默回退。默认产物为 `<id>_<version>_<arch>_main.uab`，`export_type=layer` 时为 `<id>_<version>_<arch>_binary.layer`。
 - agent 直接调用 `ll-builder`、改写项目 `linglong.yaml`、手工执行 `pak_linyaps.sh` 的分步命令，对 type=binary 均属违规；`status_upload.sh` 门禁将此类结果阻断为 `blocked:pak_linyaps_bypass`（跳过 S3 上传），webhook 以 `failed` 状态上报。
 - source 任务不受本节约束（其直接驱动 `ll-builder` 属 `linglong-source-updater` Phase C 设计），但成功上报须带 `TASK_TYPE=source` 调用 `status_upload.sh`。
 
@@ -109,10 +111,12 @@ hide: true
 ### 7.3 强制上报
 
 无论构建成功或失败，**必须**调用对应上报脚本：
-- 成功：`<脚本> <layer_file> <orig_version> non-verified`
+- 成功：`<脚本> <artifact_file> <orig_version> non-verified`（filepath 接受 `.uab`（默认）或 `.layer`（layer 模式）；`<artifact_file>` 即 `<layer_file>`）
 - 失败：`<脚本> null <orig_version> failed <pkgName> <arch>`
 
 binary 成功路径启用 exec-proof 门禁（§6）；source 须显式传 `TASK_TYPE=source`。跳过上报或仅在上传成功时回报均属违规。
+
+任务 `export_type` 可选 `uab`/`layer`，默认 `uab`；非法值在构建前判任务失败，不静默回退。binary/source 成功上报的 filepath 接受 `.uab`（默认）或 `.layer`；上报脚本按文件名后缀解析，未知后缀报错退出。
 
 ## 补充说明
 

@@ -161,6 +161,7 @@ for i, t in enumerate(tasks):
     print(f'TASK_{i}_KIND=' + json.dumps(t.get('kind', '')))
     print(f'TASK_{i}_NAME=' + json.dumps(t.get('name', '')))
     print(f'TASK_{i}_COMMIT=' + json.dumps(t.get('commit', '')))
+    print(f'TASK_{i}_EXPORT_TYPE=' + json.dumps(t.get('export_type', '')))
 " "$1"
 }
 

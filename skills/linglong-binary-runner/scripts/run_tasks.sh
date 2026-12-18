@@ -66,19 +66,19 @@ declare -a RESULTS=()
 #   $5  exit_code  — 構建退出碼
 #   $6  started_at — 開始時間（ISO8601）
 #   $7  finished_at — 結束時間（ISO8601）
-#   $8...         — layer 文件路徑（一個或多個）
+#   $8...         — 產物文件路徑（一個或多個；.uab 或 .layer）
 write_exec_proof() {
     local out_dir="$1" pkg_name="$2" arch="$3" build_cmd="$4" exit_code="$5" started_at="$6" finished_at="$7"
     shift 7
 
     local proof="$out_dir/${pkg_name}.exec-proof.json"
-    local -a layer_entries=()
-    local layer_file digest entry
-    for layer_file in "$@"; do
-        [[ -f "$layer_file" ]] || continue
-        digest="$(sha256sum "$layer_file" | cut -d' ' -f1)"
-        entry="$(python3 -c 'import json,sys;print(json.dumps({"file":sys.argv[1],"sha256":sys.argv[2]}))' "$(basename "$layer_file")" "$digest")"
-        layer_entries+=("$entry")
+    local -a artifact_entries=()
+    local artifact_file digest entry
+    for artifact_file in "$@"; do
+        [[ -f "$artifact_file" ]] || continue
+        digest="$(sha256sum "$artifact_file" | cut -d' ' -f1)"
+        entry="$(python3 -c 'import json,sys;print(json.dumps({"file":sys.argv[1],"sha256":sys.argv[2]}))' "$(basename "$artifact_file")" "$digest")"
+        artifact_entries+=("$entry")
     done
 
     local cmd_json
@@ -91,7 +91,7 @@ write_exec_proof() {
         echo "  \"exit_code\": ${exit_code},"
         echo "  \"started_at\": \"${started_at}\","
         echo "  \"finished_at\": \"${finished_at}\","
-        echo "  \"layers\": [$(IFS=,; echo "${layer_entries[*]}")]"
+        echo "  \"artifacts\": [$(IFS=,; echo "${artifact_entries[*]}")]"
         echo "}"
     } > "$proof"
     echo "exec-proof written: $proof"
@@ -99,7 +99,7 @@ write_exec_proof() {
 
 # _report_status — 調用 status_upload.sh 上傳產物並回報狀態（report skill）
 # 參數:
-#   $1  filepath  — layer 文件路徑；"null" 表示無產物（失敗/阻塞）
+#   $1  filepath  — 產物文件路徑（.uab 或 .layer）；"null" 表示無產物（失敗/阻塞）
 #   $2  status    — pakStatus 值：non-verified / failed / upload-failed
 #   $3  pkg_name  — 包名
 #   $4  arch      — 架構
@@ -112,27 +112,45 @@ _report_status() {
         || echo "warn: status_upload.sh failed for $pkg_name (exit $?)"
 }
 
+supports_export_type() {
+    grep -q -- '--export_type' "$1" 2>/dev/null
+}
+
 run_task() {
     local idx="$1"
     local pkg_name_var="TASK_${idx}_PKGNAME"
     local src_url_var="TASK_${idx}_SRC_URL"
     local arch_var="TASK_${idx}_ARCH"
     local ver_var="TASK_${idx}_ORIG_VERSION"
+    local export_type_var="TASK_${idx}_EXPORT_TYPE"
 
     local pkg_name="${!pkg_name_var}"
     local src_url="${!src_url_var}"
     local arch="${!arch_var}"
     local orig_version="${!ver_var}"
+    local export_type="${!export_type_var}"
 
     pkg_name=$(json_strip "$pkg_name")
     src_url=$(json_strip "$src_url")
     arch=$(json_strip "$arch")
     orig_version=$(json_strip "$orig_version")
+    export_type=$(json_strip "$export_type")
+    [[ -z "$export_type" ]] && export_type="uab"
 
     log_info "=========================================="
     log_info "任務 [$((idx+1))/$TASK_COUNT]: $pkg_name"
     log_info "=========================================="
 
+    case "$export_type" in
+        uab|layer) ;;
+        *)
+            log_err "不支援的 export_type: $export_type（僅允許 uab 或 layer）"
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+            RESULTS+=("$pkg_name: 失敗 (不支援的 export_type: $export_type)")
+            _report_status "null" "failed" "$pkg_name" "$arch" "$orig_version"
+            return
+            ;;
+    esac
     if [[ -z "$orig_version" ]]; then
         orig_version=$(extract_version_from_url "$src_url" "$pkg_name" "$CONFIG_FILE")
         if [[ -n "$orig_version" ]]; then
@@ -189,12 +207,18 @@ run_task() {
     fi
 
     local -a cmd=(./pak_linyaps.sh \
-  --linyaps_arch="$arch" \
-  --origin_version="$orig_version" \
-  --src_path="$src_path" \
-  --output_dir="$OUTPUT_DIR")
+ --linyaps_arch="$arch" \
+ --origin_version="$orig_version" \
+ --src_path="$src_path" \
+ --output_dir="$OUTPUT_DIR")
     if [[ -n "$build_tmp_arg" ]]; then
         cmd+=(--build_tmp_dir="$task_build_tmp_dir")
+    fi
+    if supports_export_type "$pak_script"; then
+        cmd+=(--export_type="$export_type")
+        log_info "檢測到 --export_type 支援，export_type=$export_type"
+    else
+        log_info "該項目不支援 --export_type，跳過該參數（舊版腳本輸出 layer）"
     fi
 
     log_info "執行命令:"
@@ -238,19 +262,19 @@ run_task() {
         local build_cmd_str finished_at_iso
         finished_at_iso="$(date -Is)"
         build_cmd_str="$(printf '%q ' "${cmd[@]}")"
-        local -a proof_layers=()
-        local layer_glob
-        for layer_glob in "$OUTPUT_DIR/${pkg_name}_"*"_binary.layer"; do
-            [[ -f "$layer_glob" ]] && proof_layers+=("$layer_glob")
-        done
-        write_exec_proof "$OUTPUT_DIR" "$pkg_name" "$arch" "$build_cmd_str" 0 "$started_at_iso" "$finished_at_iso" ${proof_layers[@]+"${proof_layers[@]}"} \
+        local -a proof_artifacts=()
+        mapfile -t proof_artifacts < <(find "$OUTPUT_DIR" -maxdepth 1 -type f -name "${pkg_name}_*_main.uab" -newermt "@$start_time" 2>/dev/null | sort)
+        if [[ ${#proof_artifacts[@]} -eq 0 ]]; then
+            mapfile -t proof_artifacts < <(find "$OUTPUT_DIR" -maxdepth 1 -type f -name "${pkg_name}_*_binary.layer" -newermt "@$start_time" 2>/dev/null | sort)
+        fi
+        write_exec_proof "$OUTPUT_DIR" "$pkg_name" "$arch" "$build_cmd_str" 0 "$started_at_iso" "$finished_at_iso" ${proof_artifacts[@]+"${proof_artifacts[@]}"} \
             || echo "warn: failed to write exec-proof for $pkg_name (gate will block upload)"
 
         # ── 上傳至 S3 並回報狀態（report skill）─────────────────
-        if [[ ${#proof_layers[@]} -gt 0 ]]; then
-            _report_status "${proof_layers[0]}" "non-verified" "$pkg_name" "$arch" "$orig_version"
+        if [[ ${#proof_artifacts[@]} -gt 0 ]]; then
+            _report_status "${proof_artifacts[0]}" "non-verified" "$pkg_name" "$arch" "$orig_version"
         else
-            echo "warn: no layer file found for $pkg_name, reporting failed"
+            echo "warn: no artifact file found for $pkg_name, reporting failed"
             _report_status "null" "failed" "$pkg_name" "$arch" "$orig_version"
         fi
     else
